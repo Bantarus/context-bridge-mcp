@@ -1,22 +1,17 @@
 import { mkdir } from "fs/promises";
-import { join, resolve } from "path";
+import { join } from "path";
 import { z } from "zod";
 import { cfg } from "../config.js";
 import { invalidParams } from "../errors.js";
 import { safeRead, listMdFiles, writeFileAtomic } from "../fsutil.js";
-import { assertSafePath, parseAnyPath, toCanonicalPath, resolveStoredDir, type LocalPathResult } from "../paths.js";
-import { readEcosystem, repoRoot } from "../ecosystem.js";
+import { assertSafePath } from "../paths.js";
 import { readManifest, writeManifest, currentRepoName, deepMerge } from "../manifest.js";
 import { appendChangelog } from "../changelog.js";
 import { extractSummary } from "../text.js";
 import { logSkillChanges } from "../skills.js";
 import { registrationNotice } from "../identity.js";
+import { contextPath, contextRootOf, readContextFile } from "../sources.js";
 import type { ToolDef } from "../types.js";
-
-function contextPath(root: string, domain: string, component?: string): string {
-  const base = join(root, domain);
-  return component ? join(base, `${component}.md`) : base;
-}
 
 const GetSchema = z.object({
   domain: z.string().min(1),
@@ -220,28 +215,12 @@ export const bridgeGetFrom: ToolDef = {
   async handler(args, _ctx) {
     const { repo, domain, component } = GetFromSchema.parse(args);
 
-    // Resolve repo name from ecosystem, or treat as relative/absolute path.
-    // Absolute paths may use any notation (C:\..., \\wsl.localhost\..., /mnt/c/...).
-    const ecosystem = await readEcosystem();
-    const entry = ecosystem.repos[repo];
-    const resolved: LocalPathResult = entry
-      ? repoRoot(repo, entry)
-      : parseAnyPath(repo)
-        ? resolveStoredDir(toCanonicalPath(repo) ?? repo, `path "${repo}"`)
-        : { path: resolve(cfg().cwd, repo) };
-    if ("error" in resolved) {
-      throw invalidParams(resolved.error);
-    }
-    const externalRoot = join(resolved.path, ".context");
+    const externalRoot = await contextRootOf(repo);
     const path = contextPath(externalRoot, domain, component);
     assertSafePath(path, [externalRoot]);
 
     if (component) {
-      const content = await safeRead(path);
-      if (!content) {
-        throw invalidParams(`No file found: ${repo}/.context/${domain}/${component}.md`
-        );
-      }
+      const content = await readContextFile(repo, domain, component);
       return { content: [{ type: "text", text: content, verbatim: true }] };
     }
 

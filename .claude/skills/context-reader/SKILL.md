@@ -55,6 +55,13 @@ From the ecosystem, extract:
   task needs one that isn't in this repo's `.claude/skills/` yet, suggest
   `bridge_install_skill("<repo>", "<skill>")`
 
+To look something up in a register (a markdown table: species, factions,
+ids...), query it instead of loading the whole file:
+`bridge_query({ repo, domain: "<domain>/<component>", table, where, fields })`
+or `bridge_query({ contract, ... })`. If the rows come with rules you haven't
+read yet (naming, usage), read the document once with `bridge_get_from` /
+`bridge_get_contract`.
+
 From changes, extract:
 - **Messages for you** (open notes, questions and requests from other repos,
   with their ids): mention them to the user. They stay listed until closed.

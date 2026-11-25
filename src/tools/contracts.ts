@@ -4,12 +4,12 @@ import { cfg } from "../config.js";
 import { invalidParams } from "../errors.js";
 import { safeRead, listMdFiles, writeFileAtomic } from "../fsutil.js";
 import { assertSafePath } from "../paths.js";
-import { readEcosystem, readRepoContract } from "../ecosystem.js";
 import { currentRepoName } from "../manifest.js";
 import { lastLoggedVersion } from "../changelog.js";
 import { contractPath, logContractChange, trackConsumedVersion } from "../contracts.js";
 import { extractVersion } from "../text.js";
-import type { ToolDef } from "../types.js";
+import { findContract } from "../sources.js";
+import { text, verbatim, type ToolDef } from "../types.js";
 
 const ContractGetSchema = z.object({
   domain: z.string().min(1),
@@ -36,51 +36,14 @@ export const bridgeGetContract: ToolDef = {
   async handler(args, _ctx) {
     const { domain } = ContractGetSchema.parse(args);
 
-    // 1. Try current repo's contracts
-    const localPath = contractPath(domain);
-    assertSafePath(localPath, [cfg().contractsRoot]);
-    const localContent = await safeRead(localPath);
-    if (localContent) {
-      await trackConsumedVersion(domain, localContent, "local");
-      return { content: [{ type: "text", text: localContent, verbatim: true }] };
-    }
-
-    // 2. Search ecosystem repos that expose "contracts"
-    const ecosystem = await readEcosystem();
-    const unreachable: string[] = [];
-    for (const [repoName, entry] of Object.entries(ecosystem.repos)) {
-      if (!entry.exposes.includes("contracts")) continue;
-      const result = await readRepoContract(repoName, entry, domain);
-      if ("error" in result) {
-        unreachable.push(result.error);
-        continue;
-      }
-      const repoContent = result.content;
-      if (repoContent) {
-        await trackConsumedVersion(domain, repoContent, repoName);
-        return {
-          content: [
-            { type: "text", text: `✓ Resolved from ecosystem repo: ${repoName}` },
-            { type: "text", text: repoContent, verbatim: true },
-          ],
-        };
-      }
-    }
-
-    // 3. Not found — list available repos
-    const available = Object.entries(ecosystem.repos)
-      .filter(([, e]) => e.exposes.includes("contracts"))
-      .map(([n]) => n);
-    const hint =
-      available.length > 0
-        ? ` Ecosystem repos with contracts: ${available.join(", ")}.`
-        : " No ecosystem repos expose contracts. Use bridge_register to add repos.";
-    const unreachableHint =
-      unreachable.length > 0
-        ? `\nUnreachable from this environment (not searched):\n${unreachable.map((u) => `  - ${u}`).join("\n")}`
-        : "";
-    throw invalidParams(`No contract found for "${domain}" in local or ecosystem repos.${hint}${unreachableHint}`
-    );
+    const { content, source } = await findContract(domain);
+    await trackConsumedVersion(domain, content, source);
+    return {
+      content: [
+        ...(source === "local" ? [] : [text(`✓ Resolved from ecosystem repo: ${source}`)]),
+        verbatim(content),
+      ],
+    };
   },
 };
 

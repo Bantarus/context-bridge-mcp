@@ -3,7 +3,7 @@ import { existsSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { loadConfig, setConfig } from "./config.js";
 import { openBus } from "./bus/core.js";
-import { ALIASES, OPERATIONS, findOperation, validateInput, type Input, type Operation } from "./bus/ops.js";
+import { ALIASES, OPERATIONS, findOperation, validateInput, type Input, type Operation } from "./ops.js";
 import { readEcosystem } from "./ecosystem.js";
 import { BridgeError } from "./errors.js";
 import { buildPathRedactor } from "./redact.js";
@@ -85,7 +85,7 @@ export function parseArgs(argv: string[]): Parsed | { help: string } {
   let json = false;
   let repo: string | undefined;
   let file: string | undefined;
-  const flags: Record<string, string> = {};
+  const flags: Record<string, string | string[]> = {};
   const positionals: string[] = [];
 
   while (args.length > 0) {
@@ -99,6 +99,7 @@ export function parseArgs(argv: string[]): Parsed | { help: string } {
       if (value === undefined) throw new UsageError(`${a} needs a value`);
       if (key === "repo") repo = value;
       else if (key === "file") file = value;
+      else if (key in flags) flags[key] = [...[flags[key]].flat(), value];
       else flags[key] = value;
     } else positionals.push(a);
   }
@@ -173,8 +174,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       io.err(`${redact(err instanceof Error ? err.message : String(err))}\nUsage: ${CLI_NAME} ${op.name} ${op.usage}`);
       return 2;
     }
-    const bus = await openBus("cli");
-    const { result, text } = await op.run(bus, valid);
+    const { result, text } = await op.run({ bus: () => openBus("cli") }, valid);
     io.out(redact(json ? JSON.stringify(result, null, 2) : text));
     return 0;
   } catch (err) {

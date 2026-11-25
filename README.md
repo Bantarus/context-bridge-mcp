@@ -154,6 +154,7 @@ another repo and reads its `.context/` folder.
 | `bridge_send` | Message other repos, post on a topic, or reply to a message |
 | `bridge_ack` | Mark a received message accepted, done or declined (the sender gets a receipt) |
 | `bridge_subscribe` | List, add or remove topic subscriptions |
+| `bridge_query` | Look rows up in a markdown table of a context file or contract, as JSON |
 | `bridge_send_message` | Deprecated alias of `bridge_send` |
 | `bridge_manifest_update` | Deep-merge a patch into manifest.json |
 
@@ -417,6 +418,43 @@ the contract's `## Changelog` section, for example
 file in place, log it with `bridge_publish_contract("<domain>")` instead
 of resending the whole file through `bridge_update_contract`.
 
+### Looking things up in another repo's tables
+
+Registers — species, factions, locations, any list with a stable id — are
+plain markdown tables, one per heading. Consumers query them instead of
+reading the whole document:
+
+```
+bridge_query({ repo: "storytelling-ip", domain: "projects", component: "xenogrid-species",
+               table: "Peoples", where: { flux: "Ardence" }, fields: ["id", "Generation keywords (EN)"] })
+bridge_query({ contract: "xenogrid-species", where: ["status~locked"] })
+```
+
+```
+beam query storytelling-ip projects/xenogrid-species --table Peoples --where flux=Ardence \
+  --fields id,"Generation keywords (EN)" --json
+```
+
+- **Tables** are named by the heading just above them; a prefix is enough
+  (`Peoples` matches `### Peoples (12 — playable as heroes)`). With one
+  table in the document, `table` can be omitted.
+- **Columns** are the header texts, matched without regard to case. Cells
+  come back without inline formatting (`` `huppe` `` → `huppe`).
+- **`where`**: `{ "flux": "Ardence" }` for equals (a list means any of; a
+  key ending in `~` means contains), or expressions `flux=Ardence` and
+  `status~locked`. All conditions must hold; matching ignores case and
+  accents.
+- **Versioning**: a register other repos depend on is a contract. Put it in
+  `contracts/<name>.md` with a `## Version`; querying it pins that version
+  like `bridge_get_contract`, so `bridge_changes` reports drift and the
+  change shows on the `<repo>/contracts/<name>` topic. Querying a plain
+  context file works but isn't versioned.
+- A query returns rows, not the prose around them. A rule every row
+  consumer must follow belongs in a column, or in the contract they read
+  once.
+- **Scripts** call the CLI, e.g. from Python:
+  `json.loads(subprocess.run(["beam", "query", ..., "--json"], capture_output=True, text=True, check=True).stdout)["rows"]`.
+
 ### Messages between repos
 
 Repos talk to each other through a **bus**: a folder next to `ecosystem.json`
@@ -468,7 +506,7 @@ bridge_ack({ id: "m-4k2...", status: "done" })
 
 ### The `beam` CLI
 
-The same operations, for your own terminal (or an agent's shell). `beam`
+The bus operations and `query`, for your own terminal, an agent's shell or a script. `beam`
 acts for the nearest folder with a `.context/` at or above the current
 directory, or `--repo <path>`, and honours `ECOSYSTEM_ROOT` and
 `CONTEXT_ROOT`.
@@ -482,6 +520,8 @@ beam send --reply <id> -m "..."           # or --file body.md, or pipe the body 
 beam send --topic <owner>/<name> --subject "..." -m "..."
 beam ack <id> accepted|declined|done [--note "..."]
 beam subscribe [list] | add <topic> | remove <topic>
+beam query <repo> <domain>/<component> [--table <heading>] [--where col=value]... [--fields a,b]
+beam query --contract <name> [...]
 beam help [command]
 ```
 

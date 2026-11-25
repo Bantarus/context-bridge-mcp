@@ -5,7 +5,7 @@ import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { startBridge, getAllToolText, type BridgeHandle } from "../helpers/bridge-server.js";
-import { OPERATIONS, ALIASES } from "../../src/bus/ops.js";
+import { OPERATIONS, ALIASES } from "../../src/ops.js";
 
 /**
  * The communication layer: messages, receipts, threads, topics and the

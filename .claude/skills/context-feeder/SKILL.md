@@ -79,6 +79,14 @@ other repos subscribe to; there is nothing extra to publish. If the user
 asks you to tell dependants directly, use
 `bridge_send({ to: [...], subject, content, intent: "request" })`.
 
+**Rule 7b — Write registers as queryable tables.**
+A list other repos look things up in (species, factions, locations...) is a
+markdown table under its own heading, with a stable `id` as the first column
+and one fact per column (split "species locked, name proposed" into two
+status columns). Other repos read it with `bridge_query`. If they depend on
+it, make it a contract with `## Version` and log changes like any contract
+(Rule 7), so consumers get drift warnings.
+
 **Rule 8 — Republish skills you change.**
 If this repo publishes skills (`.context/skills/<name>/SKILL.md`, listed under
 `skills` in the manifest), then after editing one, bump `metadata.version` in

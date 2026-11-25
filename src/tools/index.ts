@@ -5,7 +5,7 @@ import { bridgeRegister, bridgeDiscover } from "./ecosystem.js";
 import { bridgeChanges } from "./changes.js";
 import { bridgeSyncSkills, bridgeInstallSkill, bridgeUninstallSkill, bridgePublishSkill } from "./skills.js";
 import { bridgeSendMessage } from "./messages.js";
-import { BUS_TOOLS } from "./bus.js";
+import { OP_TOOLS } from "./ops.js";
 
 /** Every hand-written tool, in the order clients list them. */
 export const TOOLS: ToolDef[] = [
@@ -25,7 +25,7 @@ export const TOOLS: ToolDef[] = [
   bridgeInstallSkill,
   bridgeUninstallSkill,
   bridgePublishSkill,
-  ...BUS_TOOLS,
+  ...OP_TOOLS,
   bridgeSendMessage,
   bridgeManifestUpdate,
 ];

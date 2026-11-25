@@ -115,6 +115,8 @@ The same operations exist as the `beam` CLI for the user's own shell.
 | `bridge_ack({ id, status, note? })` | `beam ack <id> accepted\|declined\|done` | Close or progress an item; the sender sees a receipt |
 | `bridge_subscribe({ action, topic })` | `beam subscribe add <topic>` | List, add or remove topic subscriptions; `list` also shows topics other repos offer |
 
+(`beam` also runs `query`; see Rule 6b.)
+
 What the fields mean:
 
 - `intent` records what the sender expects: `note` (nothing; done once read),
@@ -143,6 +145,27 @@ If another repo's tool must be run on its files, follow that repo's own
 contract, skill or integration doc. The bridge doesn't hand out paths, so
 if the instructions aren't published, send that repo a message asking for
 them.
+
+### Rule 6b — Query registers, don't parse them by eye
+
+For a lookup in another repo's table, use `bridge_query` (CLI: `beam query`):
+
+```
+bridge_query({ repo: "<repo>", domain: "<domain>/<component>", table: "<heading>",
+               where: { "<column>": "<value>" }, fields: ["id", "<column>"] })
+bridge_query({ contract: "<name>", where: ["status~locked"] })
+```
+
+- `table` is the heading above the table (a prefix works); columns are header
+  texts. `where` takes `{ col: value }` (list = any of, `"col~"` key =
+  contains) or `"col=value"` / `"col~text"` expressions, all ANDed, ignoring
+  case and accents. Returns JSON `{ source, version, table, columns, count, rows }`.
+- Errors list the available tables or columns — use them instead of guessing.
+- Querying a **contract** pins its version (drift shows in `bridge_changes`);
+  querying a context file doesn't.
+- When publishing a register yourself: one table per heading, a stable `id`
+  first column, one fact per column. If other repos depend on it, make it a
+  contract with `## Version`.
 
 ### Rule 7 — Share tools as skills, not copies
 
