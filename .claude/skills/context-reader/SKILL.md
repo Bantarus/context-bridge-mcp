@@ -50,7 +50,9 @@ From the manifest, extract:
 
 From the ecosystem, extract:
 - What other repos exist on this machine
-- What domains each repo exposes publicly
+- What domains each repo advertises (`exposes`). This isn't access control:
+  any file under a registered repo's `.context/` can be read with
+  `bridge_get_from`
 - Which skills each repo publishes (`skill: <name> <version>` lines). If the
   task needs one that isn't in this repo's `.claude/skills/` yet, suggest
   `bridge_install_skill("<repo>", "<skill>")`
@@ -127,6 +129,11 @@ the path internally — you never need to know where the repo lives on disk.
 The bridge shows other repos' locations as `<repo:name>`. Don't try to find
 them with file tools, read `ecosystem.json`, or search the disks: go
 through the bridge tools.
+
+The exception is files a repo shares: models, clips, renders, textures.
+They sit in a shared folder outside the repos, and the provider's contract
+names it and lists each file's `sha256`. Read that folder with your own
+tools as the contract says, and check the hashes before using a file.
 
 Use only when debugging a cross-repo mismatch or implementing something
 that requires understanding the other side's internals.

@@ -48,6 +48,7 @@ Fetch only what you need for the current task:
 | Don't know what exists             | `bridge_list()` or `bridge_list(<domain>)`                               |
 | Don't know which repo owns something | `bridge_discover()` — lists all repos and exposed domains              |
 | Need a tool another repo provides  | `bridge_discover()` for its published skills, then `bridge_install_skill(<repo>, <skill>)` |
+| Need files another repo delivers (models, clips, renders, textures) | The contract that names the shared folder, then copy from it (Rule 7b) |
 
 ### Rule 3 — Contracts are the boundary
 
@@ -59,10 +60,20 @@ in irrelevant context.
 `bridge_get_contract` searches the local repo first, then all ecosystem repos
 that expose `contracts`. No need to know which repo owns the contract.
 
+**What `exposes` means.** It is what a repo advertises: `bridge_discover`
+lists it, `"contracts"` makes the repo a source for `bridge_get_contract`
+and `bridge_query({ contract })`, and `"skills"` lets other repos install
+its skills. It is **not** access control: `bridge_get_from` and
+`bridge_query` read any file under any registered repo's `.context/`,
+whether its domain is in `exposes` or not. Anything a repo must not share
+stays out of `.context/`.
+
 Other repos are reached by name only. The bridge shows their locations as
 `<repo:name>`. Never look for another repo's files with your own file tools
 or by reading `ecosystem.json`. If the bridge can't give you what you need,
-ask the user.
+ask the user. This is about other repos' own trees: a shared folder that a
+contract names for exchanging files is meant to be read and written with
+your own tools (Rule 7b).
 
 Every call to `bridge_get_contract` automatically pins the consumed version.
 When `bridge_changes` runs, it compares pinned versions against current versions
@@ -183,6 +194,34 @@ it publishes a skill instead of each consumer copying instructions by hand:
 - If install refuses because `.claude/skills/<name>/` already exists and the
   bridge didn't install it, ask the user before passing `force: true`. That
   folder is someone's local skill.
+
+### Rule 7b — Share files through a folder a contract names
+
+Repos can share any file: GLB/FBX models and clips, renders, textures,
+audio, datasets. The bridge carries the agreement, not the bytes (messages
+are text up to 32 KB). The files go in a shared folder, and a contract
+says where it is and what is in it:
+
+- **Provider:** use a folder outside every repo that each environment
+  involved can reach, and write a contract for it with:
+  - the folder in both notations (`E:\assets\<provider>-deliveries`, which
+    WSL sees as `/mnt/e/assets/<provider>-deliveries`);
+  - every file with its `sha256`, size and licence, as a markdown table
+    (consumers can `bridge_query` it) or a manifest file in the folder whose
+    own `sha256` is in the contract;
+  - how deliveries are named and versioned.
+
+  When a delivery changes, bump `## Version` and update the contract, so
+  consumers see the drift in `bridge_changes`. If the user wants the
+  consumers told, `bridge_send` them the contract version, not a file list.
+- **Consumer:** read the contract with `bridge_get_contract`, which pins its
+  version. Copy files from the folder with your own file tools, and check
+  each one's `sha256` against the contract before using it. Reading that
+  folder is fine because the contract names it. Other repos' own trees stay
+  off-limits.
+- Keep the folder outside every repo. A folder inside a repo means reaching
+  into that repo's tree, and bridge messages show that repo's path as
+  `<repo:name>`.
 
 ---
 
@@ -372,7 +411,9 @@ bridge_register({
 ```
 
 Include `"contracts"` in `exposes` so `bridge_get_contract` can auto-resolve
-contracts from this repo.
+contracts from this repo. `exposes` advertises domains; it doesn't hide the
+others. Every file under `.context/` can be read by any registered repo
+(Rule 3).
 
 `path` may be in any absolute notation (`/home/...`, `/mnt/c/...`, `C:\...`,
 `\\wsl.localhost\<Distro>\...`) — pass the repo root as this environment sees

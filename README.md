@@ -116,6 +116,16 @@ The server trusts that manifest — it does not enforce any schema or naming.
 Cross-repo access is explicit via `bridge_get_from`, which takes a path to
 another repo and reads its `.context/` folder.
 
+`exposes` (set with `bridge_register`) is what a repo advertises, not an
+access control:
+- `bridge_discover` lists it;
+- `"contracts"` and `"skills"` make the repo a source for contract lookup and
+  skill installs;
+- but any registered repo can read any file under another repo's `.context/`
+  with `bridge_get_from` or `bridge_query`.
+
+Keep anything a repo must not share out of `.context/`.
+
 ---
 
 ## Environment variables
@@ -582,6 +592,37 @@ way as contracts. Files are copied byte for byte (scripts, CRLF and absolute
 provider paths stay as they are), symlinks are skipped, and nothing is run.
 The bridge never overwrites a `.claude/skills/<name>/` folder it didn't
 install unless you pass `force: true`, and never uninstalls one.
+
+### Sharing files between repos
+
+Repos can share any file (GLB/FBX models and clips, renders, textures,
+audio, datasets). The bridge carries the agreement and the shared folder
+carries the bytes:
+
+- The provider puts the files in a folder **outside every repo** that each
+  environment can reach, for example `E:\assets\animator-deliveries`, which
+  WSL sees as `/mnt/e/assets/animator-deliveries`.
+- A contract names that folder in both notations and lists each file with
+  its `sha256`, size and licence. It can be a table consumers can
+  `bridge_query`, or a manifest file in the folder whose own hash is in the
+  contract.
+- Each delivery bumps the contract's `## Version`. Consumers who read it
+  with `bridge_get_contract` see the drift in `bridge_changes`; a
+  `bridge_send` can tell them directly.
+- Consumers copy the files with their own tools and check each hash against
+  the contract.
+
+A folder named in a contract is meant to be opened directly, unlike another
+repo's own tree, which agents only reach through the bridge.
+
+```markdown
+## Files
+Folder: `E:\assets\animator-deliveries` (WSL: `/mnt/e/assets/animator-deliveries`)
+
+| id | path | sha256 | bytes | licence |
+|---|---|---|---|---|
+| walk-cycle | 2026-12/walk_cycle.glb | 9f2c… | 1843200 | CC-BY-4.0 |
+```
 
 ### Tips
 

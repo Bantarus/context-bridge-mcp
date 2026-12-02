@@ -87,6 +87,17 @@ status columns). Other repos read it with `bridge_query`. If they depend on
 it, make it a contract with `## Version` and log changes like any contract
 (Rule 7), so consumers get drift warnings.
 
+**Rule 7c — Describe shared files in a contract.**
+Binary files other repos use (models, clips, renders, textures) don't go in
+`.context/` or in messages. Put them in a shared folder outside every repo
+and write a contract with a `## Files` section:
+- the folder in Windows and WSL notation;
+- one table row per file with `id`, path relative to the folder, `sha256`,
+  size and licence.
+
+Bump `## Version` on every delivery so consumers see the drift. Consumers
+copy from the folder and check the hashes.
+
 **Rule 8 — Republish skills you change.**
 If this repo publishes skills (`.context/skills/<name>/SKILL.md`, listed under
 `skills` in the manifest), then after editing one, bump `metadata.version` in
@@ -162,7 +173,9 @@ bridge_register({
 
 This lets other repos discover this one via `bridge_discover()`.
 Include `"contracts"` in `exposes` if this repo has API contracts
-that other repos should be able to find automatically. Pass `contractsPath`
+that other repos should be able to find automatically. `exposes` only
+advertises: every file under `.context/` can be read by any registered
+repo, so keep anything private out of it. Pass `contractsPath`
 only if contracts live outside `.context/contracts`. Any absolute path
 notation works (`/home/...`, `/mnt/c/...`, `C:\...`) — the server stores a
 form that Windows and every WSL distro can resolve.
@@ -290,6 +303,13 @@ Contracts describe the agreement between two repos. They live in
 
 ## Shared types
 <list types both sides use, with their shapes>
+
+## Files
+<only when the contract delivers files>
+Folder: `E:\assets\<provider>-deliveries` (WSL: `/mnt/e/assets/<provider>-deliveries`)
+
+| id | path | sha256 | bytes | licence |
+|---|---|---|---|---|
 
 ## Changelog
 - YYYY-MM-DD: <what changed>
