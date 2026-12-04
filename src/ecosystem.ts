@@ -23,7 +23,7 @@ export async function readEcosystem(file: string = cfg().ecosystemPath): Promise
     parsed.repos ??= {};
     return parsed;
   } catch {
-    throw internalError("ecosystem.json in ECOSYSTEM_ROOT is malformed — fix or delete the file");
+    throw internalError("ecosystem.json in ECOSYSTEM_ROOT is malformed — fix or delete the file", "malformed_ecosystem");
   }
 }
 

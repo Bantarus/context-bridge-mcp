@@ -6,7 +6,7 @@ import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { startBridge, getAllToolText, type BridgeHandle } from "../helpers/bridge-server.js";
-import { graph, peek, snapshot, timeline } from "../../src/observe.js";
+import { bridgeErrorCode, graph, pathKind, peek, snapshot, timeline } from "../../src/observe.js";
 
 /**
  * The observer: `beam status | graph | log | peek` and the
@@ -266,6 +266,26 @@ describe("observer", () => {
     const beta = beamJson(["status"]).repos.find((r: { name: string }) => r.name === "beta");
     expect(beta.pins.find((p: { contract: string }) => p.contract === "../../escape")).toMatchObject({ status: "unreachable" });
     expect(beta.pins.find((p: { contract: string }) => p.contract === "api")).toMatchObject({ status: "drift" });
+  });
+
+  it("gives the cases a caller acts on stable error codes", async () => {
+    const code = async (p: Promise<unknown>) => {
+      try {
+        await p;
+      } catch (err) {
+        return bridgeErrorCode(err);
+      }
+      return "no error";
+    };
+    expect(await code(timeline(eco, { after: "garbage" }))).toBe("bad_cursor");
+    expect(await code(peek(eco, "nobody"))).toBe("unknown_repo");
+    expect(await code(peek(eco, "beta", { id: "m-doesnotexist" }))).toBe("not_found");
+    expect(await code(peek(eco, "beta", { id: "m-" }))).toBe("ambiguous");
+    expect(await code(snapshot(""))).toBe("bad_root");
+    expect(pathKind("E:\\work")).toBe("drive");
+    expect(pathKind("\\\\wsl.localhost\\Ubuntu\\home")).toBe("wsl");
+    expect(pathKind("/home/me")).toBe("posix");
+    expect(pathKind("relative/dir")).toBeNull();
   });
 
   it("refuses unknown repos and bad flags", () => {

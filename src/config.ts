@@ -64,6 +64,12 @@ export function ownRepoRoot(): string {
   return resolve(cfg().contextRoot, "..");
 }
 
-// Skills shipped with this MCP server (relative to compiled dist/config.js)
-export const SKILLS_SOURCE = resolve(import.meta.dirname, "..", ".claude", "skills");
+/**
+ * Skills shipped with this MCP server (relative to compiled dist/config.js).
+ * A function, not a constant: computing it at load would break importers
+ * that bundle this package as CommonJS, where import.meta.dirname is unset.
+ */
+export function skillsSource(): string {
+  return resolve(import.meta.dirname, "..", ".claude", "skills");
+}
 export const BRIDGE_SKILLS = ["context-reader", "context-feeder", "context-bridge"];

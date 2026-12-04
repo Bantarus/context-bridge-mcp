@@ -44,11 +44,16 @@ export interface Drift {
   skills: SkillDrift[];
 }
 
+/**
+ * `mayRead` (observer): whether a provider's folder may be opened; a refused
+ * one is never touched and its items come back "unchecked".
+ */
 export async function computeDrift(
   ecosystem: Ecosystem,
   repo: string,
   installed: Record<string, InstalledSkill>,
-  env?: PathEnv
+  env?: PathEnv,
+  mayRead: (repo: string) => boolean = () => true
 ): Promise<Drift> {
   const contracts: ContractDrift[] = [];
   for (const [contract, pin] of Object.entries(ecosystem.repos[repo]?.consumedVersions ?? {})) {
@@ -56,6 +61,10 @@ export async function computeDrift(
     const source = ecosystem.repos[pin.source];
     if (!source) {
       contracts.push({ ...base, status: "orphan" });
+      continue;
+    }
+    if (!mayRead(pin.source)) {
+      contracts.push({ ...base, status: "unchecked" });
       continue;
     }
     let read: Awaited<ReturnType<typeof readRepoContract>>;
@@ -84,6 +93,10 @@ export async function computeDrift(
   const skills: SkillDrift[] = [];
   for (const [name, inst] of Object.entries(installed)) {
     const base = { name, from: inst.from, version: inst.version, current: null };
+    if (ecosystem.repos[inst.from] && !mayRead(inst.from)) {
+      skills.push({ ...base, status: "unchecked" });
+      continue;
+    }
     const provider = providerContextRoot(ecosystem, inst.from, env);
     if ("error" in provider) {
       skills.push({ ...base, status: ecosystem.repos[inst.from] ? "unreachable" : "orphan", reason: provider.error });

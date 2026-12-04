@@ -2,7 +2,7 @@ import { rm } from "fs/promises";
 import { join } from "path";
 import { existsSync } from "fs";
 import { z } from "zod";
-import { cfg, SKILLS_SOURCE, BRIDGE_SKILLS } from "../config.js";
+import { cfg, skillsSource, BRIDGE_SKILLS } from "../config.js";
 import { invalidParams, internalError } from "../errors.js";
 import { safeRead } from "../fsutil.js";
 import { assertSafePath } from "../paths.js";
@@ -38,6 +38,7 @@ export const bridgeSyncSkills: ToolDef = {
   async handler(_args, _ctx) {
     const targetRoot = consumerSkillsRoot();
 
+    const SKILLS_SOURCE = skillsSource();
     if (!existsSync(SKILLS_SOURCE)) {
       throw internalError(`Skills source not found. Is the MCP server installed correctly?`
       );

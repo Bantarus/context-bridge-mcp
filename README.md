@@ -874,15 +874,33 @@ const mail = await peek(root, "voicy", { id: "m-xe7eapasnb" });  // no receipt s
 
 What the library guarantees:
 - Importing it has no side effects: it reads no environment variable, prints
-  nothing and starts nothing.
-- Every function takes the ecosystem root. Options: `readRepos` (default
-  `true`), `pathEnv` (default: detected from this process), `now`.
+  nothing, starts nothing and computes nothing from its own location. It still
+  loads when a host bundles it as CommonJS.
+- Every function takes the ecosystem root. Options:
+  - `readRepos`: `true` (default), `false`, or a function deciding per repo.
+    The function is asked once per repo per call, before any file of that repo
+    is opened or stat'ed. It receives `{ name, env, kind, drive?, distro?,
+    contracts? }`, never the path. For example, `(r) => r.kind === "drive"`
+    reads Windows-drive repos and leaves every WSL distro asleep.
+  - `pathEnv` (default: detected from this process) and `now`.
 - Nothing is written and no lock is taken. Results and error messages are
   path-redacted.
+- Errors a caller acts on carry a stable `code`; read it with
+  `bridgeErrorCode(err)`, which works across bundled copies:
+
+  | Code | When |
+  |---|---|
+  | `bad_cursor` | `after` isn't a timeline cursor |
+  | `unknown_repo` | `peek` names no registered repo |
+  | `not_found` | `peek` finds no such message |
+  | `ambiguous` | an id prefix matches several messages |
+  | `bad_root` | no ecosystem root was given |
+  | `malformed_ecosystem` | `ecosystem.json` can't be parsed |
 
 It also exports `readEcosystem(root)`, `readChangelog(root)`, `toLocalPath`,
-`toCanonicalPath`, `currentPathEnv` and `buildPathRedactor`, with TypeScript
-declarations. It runs in an Electron main process. A packaged build whose
+`toCanonicalPath`, `parseAnyPath`, `pathKind` (returns `drive`, `wsl`, `unc`,
+`posix` or null), `currentPathEnv`, `buildPathRedactor` and `BridgeError`,
+all with TypeScript declarations. It runs in an Electron main process. A packaged build whose
 RunAsNode fuse is off can't start the `beam` CLI with Electron's Node, but it
 can import this.
 

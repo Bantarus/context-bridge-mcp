@@ -68,13 +68,32 @@ import {
 
 export const OBSERVER_FORMAT = 1;
 
+export type PathKind = "drive" | "wsl" | "unc" | "posix";
+
+/** Where a registered repo lives, as given to a `readRepos` predicate. Never its full path. */
+export interface RepoLocation {
+  name: string;
+  /** As in `RepoStatus.env`: "C:", "E:", "wsl:<distro>", "posix", "unc" or "unknown". */
+  env: string;
+  kind: PathKind | null;
+  /** Drive letter, for kind "drive". */
+  drive?: string;
+  /** Distro name, for kind "wsl". */
+  distro?: string;
+  /** Where its contracts live, when it registered them outside <repo>/.context/contracts. */
+  contracts?: Omit<RepoLocation, "name" | "contracts">;
+}
+
 export interface ObserveOptions {
   /**
-   * Read repo folders (manifests, contracts, published skills). Default
-   * true. With false only ECOSYSTEM_ROOT is read — no stopped WSL distro is
-   * woken — and the fields that need a repo folder are null or "unchecked".
+   * Which repo folders may be read (manifests, contracts, published skills).
+   * Default true: all of them. false: none — only ECOSYSTEM_ROOT is read, so
+   * no stopped WSL distro is woken. A function decides per repo; it is asked
+   * at most once per repo per call, before any file of that repo is opened
+   * or stat'ed. Fields that need a refused repo's folder are null or
+   * "unchecked".
    */
-  readRepos?: boolean;
+  readRepos?: boolean | ((repo: RepoLocation) => boolean);
   /** How this process sees paths. Default: detected from the platform and WSL_DISTRO_NAME. */
   pathEnv?: PathEnv;
   /** Clock for expiry checks (ms). Default: now. */
@@ -145,7 +164,8 @@ export interface Snapshot {
   v: number;
   generatedAt: string;
   env: { platform: string; distro: string | null };
-  readRepos: boolean;
+  /** "some" when a predicate chose per repo. */
+  readRepos: boolean | "some";
   repos: RepoStatus[];
   /** Names seen in the changelog or on the bus that no registered repo carries. */
   unregistered: Array<{ name: string; changelogLines: number; lastChangelogAt: string | null; onBus: boolean }>;
@@ -286,14 +306,41 @@ export function readChangelog(ecosystemRoot: string): Promise<{ entries: Changel
 }
 
 export { buildPathRedactor, toCanonicalPath };
-export { currentPathEnv, toLocalPath, type PathEnv } from "./paths.js";
+export { currentPathEnv, parseAnyPath, toLocalPath, type PathEnv } from "./paths.js";
+export { BridgeError, bridgeErrorCode, type ErrorCode, type ErrorKind } from "./errors.js";
+
+/** The notation of an absolute path, as the bridge reads it; null for a relative one. */
+export function pathKind(p: string): PathKind | null {
+  return parseAnyPath(p)?.kind ?? null;
+}
+
+function location(stored: string): Omit<RepoLocation, "name" | "contracts"> {
+  const p = parseAnyPath(stored);
+  return {
+    env: envLabel(stored),
+    kind: p?.kind ?? null,
+    ...(p?.kind === "drive" ? { drive: p.drive } : {}),
+    ...(p?.kind === "wsl" ? { distro: p.distro } : {}),
+  };
+}
+
+/** What a `readRepos` predicate is asked about a registered repo. */
+export function repoLocation(name: string, entry: EcosystemEntry): RepoLocation {
+  return {
+    name,
+    ...location(entry.path),
+    ...(entry.contractsPath ? { contracts: location(entry.contractsPath) } : {}),
+  };
+}
 
 // ── Context ──
 
 interface Ctx {
   root: string;
   env: PathEnv;
-  readRepos: boolean;
+  /** Whether this registered repo's folder may be opened (decided once per call). */
+  mayRead: (name: string) => boolean;
+  readRepos: boolean | "some";
   now: number;
   eco: Ecosystem;
   redact: (t: string) => string;
@@ -305,7 +352,7 @@ interface Ctx {
 }
 
 async function openCtx(ecosystemRoot: string, opts: ObserveOptions = {}): Promise<Ctx> {
-  if (!ecosystemRoot) throw invalidParams("observer: the ecosystem root is required");
+  if (!ecosystemRoot) throw invalidParams("observer: the ecosystem root is required", "bad_root");
   const env = opts.pathEnv ?? currentPathEnv();
   const eco = await readEcosystem(ecosystemRoot);
   const busRoot = join(ecosystemRoot, "bus");
@@ -313,7 +360,8 @@ async function openCtx(ecosystemRoot: string, opts: ObserveOptions = {}): Promis
   return {
     root: ecosystemRoot,
     env,
-    readRepos: opts.readRepos ?? true,
+    mayRead: readPolicy(eco, opts.readRepos),
+    readRepos: typeof opts.readRepos === "function" ? "some" : (opts.readRepos ?? true),
     now: opts.now ?? Date.now(),
     eco,
     redact: buildPathRedactor(eco, env, null, ecosystemRoot),
@@ -322,6 +370,20 @@ async function openCtx(ecosystemRoot: string, opts: ObserveOptions = {}): Promis
     directory: new Directory(busRoot),
     changelog: await readChangelog(ecosystemRoot),
     log: await transport.readIndexed(),
+  };
+}
+
+function readPolicy(eco: Ecosystem, option: ObserveOptions["readRepos"]): (name: string) => boolean {
+  if (typeof option !== "function") {
+    const all = option ?? true;
+    return (name) => all && !!eco.repos[name];
+  }
+  const decided = new Map<string, boolean>();
+  return (name) => {
+    const entry = eco.repos[name];
+    if (!entry) return false;
+    if (!decided.has(name)) decided.set(name, option(repoLocation(name, entry)) === true);
+    return decided.get(name)!;
   };
 }
 
@@ -334,13 +396,13 @@ async function observed<T>(ecosystemRoot: string, opts: ObserveOptions | undefin
     // Before the registry is read, only the ecosystem root itself can be hidden
     const redact = buildPathRedactor({ version: "1.0", repos: {} }, opts?.pathEnv ?? currentPathEnv(), null, ecosystemRoot);
     const message = redact(err instanceof Error ? err.message : String(err));
-    throw err instanceof BridgeError ? new BridgeError(err.kind, message) : new Error(message);
+    throw err instanceof BridgeError ? new BridgeError(err.kind, message, err.code) : new Error(message);
   }
   try {
     return redactDeep(await fn(ctx), ctx.redact);
   } catch (err) {
     const message = ctx.redact(err instanceof Error ? err.message : String(err));
-    throw err instanceof BridgeError ? new BridgeError(err.kind, message) : new Error(message);
+    throw err instanceof BridgeError ? new BridgeError(err.kind, message, err.code) : new Error(message);
   }
 }
 
@@ -395,7 +457,7 @@ interface RepoFiles {
 }
 
 async function repoFiles(ctx: Ctx, name: string, entry: EcosystemEntry): Promise<RepoFiles> {
-  if (!ctx.readRepos) return { reachable: null, manifest: null };
+  if (!ctx.mayRead(name)) return { reachable: null, manifest: null };
   const root = repoRoot(name, entry, ctx.env);
   if ("error" in root) return { reachable: false, reason: root.error, manifest: null };
   const contextDir = join(root.path, ".context");
@@ -551,27 +613,16 @@ async function repoStatus(ctx: Ctx, name: string, entry: EcosystemEntry, byPath:
     changelogBehind = unseenChanges(ctx.changelog.entries, ctx.changelog.lineCount, name, entry, subscriptionsOf(manifest)).relevant.length;
   }
 
-  if (ctx.readRepos) {
-    const drift = await computeDrift(ctx.eco, name, manifest ? readInstalledSkills(manifest) : {}, ctx.env);
-    pins = drift.contracts.map(pinStatus);
-    installed = drift.skills.map(installedStatus);
-    for (const k of drift.skills) {
-      if (k.status === "missing") warnings.push(`installed skill "${k.name}": "${k.from}" no longer publishes it`);
-      if (k.status === "orphan") warnings.push(`installed skill "${k.name}": "${k.from}" is not registered`);
-    }
-    if (files.contextDir && entry.exposes.includes("skills")) {
-      published = (await listPublishedSkills(files.contextDir)).map(({ name: n, version }) => ({ name: n, version }));
-    }
-  } else {
-    pins = Object.entries(entry.consumedVersions ?? {}).map(([contract, p]) => ({
-      contract,
-      from: p.source,
-      version: p.version,
-      consumedAt: p.consumedAt,
-      current: null,
-      drift: false,
-      status: "unchecked" as const,
-    }));
+  // Pins live in the registry; checking them opens only the providers it may read
+  const drift = await computeDrift(ctx.eco, name, manifest ? readInstalledSkills(manifest) : {}, ctx.env, ctx.mayRead);
+  pins = drift.contracts.map(pinStatus);
+  installed = drift.skills.map(installedStatus);
+  for (const k of drift.skills) {
+    if (k.status === "missing") warnings.push(`installed skill "${k.name}": "${k.from}" no longer publishes it`);
+    if (k.status === "orphan") warnings.push(`installed skill "${k.name}": "${k.from}" is not registered`);
+  }
+  if (files.contextDir && entry.exposes.includes("skills")) {
+    published = (await listPublishedSkills(files.contextDir)).map(({ name: n, version }) => ({ name: n, version }));
   }
   for (const p of pins) {
     if (p.status === "orphan") warnings.push(`pin "${p.contract}": "${p.from}" is not registered`);
@@ -702,17 +753,15 @@ export function graph(ecosystemRoot: string, opts?: ObserveOptions): Promise<Gra
 
     for (const [name, entry] of Object.entries(ctx.eco.repos)) {
       const manifest = manifests.get(name)!.manifest;
-      const drift = ctx.readRepos
-        ? await computeDrift(ctx.eco, name, manifest ? readInstalledSkills(manifest) : {}, ctx.env)
-        : null;
+      const drift = await computeDrift(ctx.eco, name, manifest ? readInstalledSkills(manifest) : {}, ctx.env, ctx.mayRead);
+      // Drift is known only where the provider was read
+      const known = (d?: { status: DriftStatus }) => (d && d.status !== "unchecked" ? d.status === "drift" : undefined);
       for (const [contract, pin] of Object.entries(entry.consumedVersions ?? {})) {
-        const d = drift?.contracts.find((c) => c.contract === contract);
-        edge(name, pin.source, "pin", contract, d ? d.status === "drift" : undefined);
+        edge(name, pin.source, "pin", contract, known(drift.contracts.find((c) => c.contract === contract)));
       }
       if (!manifest) continue;
       for (const [skill, inst] of Object.entries(readInstalledSkills(manifest))) {
-        const d = drift?.skills.find((k) => k.name === skill);
-        edge(name, inst.from, "skill", skill, d ? d.status === "drift" : undefined);
+        edge(name, inst.from, "skill", skill, known(drift.skills.find((k) => k.name === skill)));
       }
       const subs = subscriptionsOf(manifest);
       for (const pattern of [...subs.explicit, ...subs.fromWatches]) {
@@ -756,12 +805,13 @@ export function graph(ecosystemRoot: string, opts?: ObserveOptions): Promise<Gra
 
 /** Who publishes a contract `consumer` names in manifest `consumes`: as bridge_get_contract resolves it. */
 async function contractProvider(ctx: Ctx, consumer: string, contract: string): Promise<{ repo: string; version: string | null } | null> {
-  if (!ctx.readRepos || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(contract)) return null;
+  if (!ctx.mayRead(consumer) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(contract)) return null;
   const own = ctx.eco.repos[consumer];
   const ownDir = own ? repoContractsDir(consumer, own, ctx.env) : null;
   if (ownDir && "path" in ownDir && existsSync(join(ownDir.path, `${contract}.md`))) return null;
+  // Repos it may not read are skipped, so a refused provider leaves no edge
   for (const [repo, entry] of Object.entries(ctx.eco.repos)) {
-    if (repo === consumer || !entry.exposes.includes("contracts")) continue;
+    if (repo === consumer || !entry.exposes.includes("contracts") || !ctx.mayRead(repo)) continue;
     const dir = repoContractsDir(repo, entry, ctx.env);
     if ("error" in dir) continue;
     const content = await safeRead(join(dir.path, `${contract}.md`));
@@ -794,7 +844,7 @@ function decodeTimelineCursor(cursor: string | undefined): { c: number; b: strin
     if (!Number.isInteger(parsed?.c) || parsed.c < 0 || parsed.b === undefined) throw new Error("shape");
     return { c: parsed.c, b: typeof parsed.b === "string" ? parsed.b : JSON.stringify(parsed.b) };
   } catch {
-    throw invalidParams("observer: not a timeline cursor — pass the `next` of an earlier timeline call");
+    throw invalidParams("observer: not a timeline cursor — pass the `next` of an earlier timeline call", "bad_cursor");
   }
 }
 
@@ -915,13 +965,16 @@ export function peek(ecosystemRoot: string, repo: string, opts: PeekOptions = {}
   return observed(ecosystemRoot, opts, async (ctx) => {
     const name = registeredName(ctx.eco, repo);
     if (!name) {
-      throw invalidParams(`No repo "${repo}" in the ecosystem. Registered: ${Object.keys(ctx.eco.repos).sort().join(", ")}`);
+      throw invalidParams(
+        `No repo "${repo}" in the ecosystem. Registered: ${Object.keys(ctx.eco.repos).sort().join(", ")}`,
+        "unknown_repo"
+      );
     }
     const files = await repoFiles(ctx, name, ctx.eco.repos[name]);
     const box = await mailbox(ctx, name, files.manifest);
     const body = (x: AnyItem) =>
-      x.kind === "inbox" && x.item.legacy && !ctx.readRepos
-        ? Promise.resolve({ error: "not read: repo folders are off for this call" })
+      x.kind === "inbox" && x.item.legacy && !ctx.mayRead(x.item.from)
+        ? Promise.resolve({ error: `not read: the folder of "${x.item.from}" is not read in this call` })
         : bodyOf(ctx.transport, name, x, ctx.eco, ctx.env);
 
     if (opts.id) {

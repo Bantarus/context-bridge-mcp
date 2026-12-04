@@ -68,9 +68,9 @@ export function findItem(s: RepoState, ref: string): AnyItem {
   const unique = [...new Map(hits.map((h) => [h.item.id, h])).values()];
   if (unique.length === 1) return unique[0];
   if (unique.length > 1) {
-    throw invalidParams(`"${ref}" matches several messages: ${unique.map((h) => h.item.id).join(", ")}`);
+    throw invalidParams(`"${ref}" matches several messages: ${unique.map((h) => h.item.id).join(", ")}`, "ambiguous");
   }
-  throw invalidParams(`No message "${ref}" in this repo's inbox, sent items or feed`);
+  throw invalidParams(`No message "${ref}" in this repo's inbox, sent items or feed`, "not_found");
 }
 
 /** Members of `thread`, oldest first. */
