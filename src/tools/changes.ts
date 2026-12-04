@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { readEcosystem, updateEcosystem, readRepoContract } from "../ecosystem.js";
+import { readEcosystem, updateEcosystem } from "../ecosystem.js";
 import { readManifest, currentRepoName } from "../manifest.js";
-import { readChangelog, type ChangelogLine } from "../changelog.js";
+import { readChangelog } from "../changelog.js";
 import { openBus } from "../bus/core.js";
-import { entryTopic, isSubscribed, subscriptionsOf } from "../bus/topics.js";
+import { subscriptionsOf } from "../bus/topics.js";
 import type { InboxItem } from "../bus/state.js";
-import { extractVersion } from "../text.js";
-import { listPublishedSkills, providerContextRoot, readInstalledSkills } from "../skills.js";
+import { computeDrift, unseenChanges } from "../drift.js";
+import { readInstalledSkills } from "../skills.js";
 import type { ToolDef } from "../types.js";
 
 /** Open inbox items, or none when this repo can't use the bus (not registered). */
@@ -52,34 +52,20 @@ export const bridgeChanges: ToolDef = {
     const myEntry = ecosystem.repos[repoName];
 
     // ── Part 1: changelog entries since cursor ──
-    // Default cursor is a line position, immune to clock skew between the
-    // Windows host and WSL2 VMs. An explicit `since`, or a repo that has
-    // never checked (or a truncated changelog), falls back to timestamps.
     const { entries: allEntries, lineCount } = await readChangelog();
-    const lineCursor =
-      !since &&
-      myEntry?.changelogCursor !== undefined &&
-      myEntry.changelogCursor <= lineCount
-        ? myEntry.changelogCursor
-        : undefined;
-    const cursor = since ?? myEntry?.lastCheckedAt ?? "1970-01-01T00:00:00Z";
-
-    const isNew = (e: ChangelogLine) =>
-      lineCursor !== undefined ? e.line >= lineCursor : e.timestamp > cursor;
+    const { relevant, since: cursor } = unseenChanges(
+      allEntries,
+      lineCount,
+      repoName,
+      myEntry,
+      subscriptionsOf(manifest),
+      since
+    );
 
     // Messages live on the bus; they stay listed until acknowledged
     const inboxLines = (await openMessages()).map(
       (i) => `  [${i.id}] ${i.priority === "high" ? "high  " : ""}${i.intent} from ${i.from}: "${i.subject}"`
     );
-
-    // Changes are matched as topics against subscriptions (watches count)
-    const subs = subscriptionsOf(manifest);
-    const relevant = allEntries.filter((e) => {
-      if (e.repo === repoName) return false;
-      if (!isNew(e)) return false;
-      const topic = entryTopic(e);
-      return topic !== null && isSubscribed(subs, topic);
-    });
 
     const changeLines = relevant.map((e) => {
       const date = e.timestamp.slice(0, 10);
@@ -92,62 +78,29 @@ export const bridgeChanges: ToolDef = {
     });
 
     // ── Part 2: version drift detection ──
+    const drift = await computeDrift(ecosystem, repoName, installedSkills);
     const driftLines: string[] = [];
-    const consumed = myEntry?.consumedVersions ?? {};
-
-    for (const [contractDomain, pin] of Object.entries(consumed)) {
-      const sourceEntry = ecosystem.repos[pin.source];
-      // Source repo no longer in ecosystem — surface as orphan dependency
-      if (!sourceEntry) {
-        driftLines.push(
-          `  ⚠ contract "${contractDomain}": pinned to v${pin.version} from "${pin.source}", but "${pin.source}" is no longer registered in the ecosystem`
-        );
-        continue;
-      }
-
-      const result = await readRepoContract(pin.source, sourceEntry, contractDomain);
-      if ("error" in result) {
-        driftLines.push(
-          `  ⚠ contract "${contractDomain}": pinned to v${pin.version}, but drift cannot be checked — ${result.error}`
-        );
-        continue;
-      }
-      const currentContent = result.content;
-
-      if (!currentContent) {
-        driftLines.push(
-          `  ⚠ contract "${contractDomain}": pinned to v${pin.version} from "${pin.source}", but the contract file no longer exists in that repo`
-        );
-        continue;
-      }
-
-      const currentVersion = extractVersion(currentContent);
-      if (!currentVersion) continue;
-      if (currentVersion !== pin.version) {
-        driftLines.push(
-          `  ⚠ contract "${contractDomain}": you consumed v${pin.version} from ${pin.source} on ${pin.consumedAt.slice(0, 10)}, current is v${currentVersion}`
-        );
+    for (const c of drift.contracts) {
+      const head = `  ⚠ contract "${c.contract}": `;
+      if (c.status === "orphan") {
+        driftLines.push(`${head}pinned to v${c.version} from "${c.from}", but "${c.from}" is no longer registered in the ecosystem`);
+      } else if (c.status === "unreachable") {
+        driftLines.push(`${head}pinned to v${c.version}, but drift cannot be checked — ${c.reason}`);
+      } else if (c.status === "missing") {
+        driftLines.push(`${head}pinned to v${c.version} from "${c.from}", but the contract file no longer exists in that repo`);
+      } else if (c.status === "drift") {
+        driftLines.push(`${head}you consumed v${c.version} from ${c.from} on ${c.consumedAt.slice(0, 10)}, current is v${c.current}`);
       }
     }
-
     // Installed skills vs. what their providers publish now
-    for (const [skill, inst] of Object.entries(installedSkills)) {
-      const provider = providerContextRoot(ecosystem, inst.from);
-      if ("error" in provider) {
-        driftLines.push(
-          `  ⚠ skill "${skill}": installed v${inst.version ?? "?"} from "${inst.from}", but drift cannot be checked — ${provider.error}`
-        );
-        continue;
-      }
-      const published = (await listPublishedSkills(provider.path)).find((p) => p.name === skill);
-      if (!published) {
-        driftLines.push(
-          `  ⚠ skill "${skill}": installed v${inst.version ?? "?"} from "${inst.from}", but "${inst.from}" no longer publishes it — bridge_uninstall_skill removes the local copy`
-        );
-      } else if (published.version !== inst.version) {
-        driftLines.push(
-          `  ⚠ skill "${skill}": installed v${inst.version ?? "?"} from ${inst.from}, provider now publishes v${published.version ?? "?"} — run bridge_sync_skills to update`
-        );
+    for (const k of drift.skills) {
+      const head = `  ⚠ skill "${k.name}": installed v${k.version ?? "?"} from `;
+      if (k.status === "orphan" || k.status === "unreachable") {
+        driftLines.push(`${head}"${k.from}", but drift cannot be checked — ${k.reason}`);
+      } else if (k.status === "missing") {
+        driftLines.push(`${head}"${k.from}", but "${k.from}" no longer publishes it — bridge_uninstall_skill removes the local copy`);
+      } else if (k.status === "drift") {
+        driftLines.push(`${head}${k.from}, provider now publishes v${k.current ?? "?"} — run bridge_sync_skills to update`);
       }
     }
 

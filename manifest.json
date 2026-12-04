@@ -4,7 +4,7 @@
   "display_name": "Context Bridge",
   "version": "1.0.0",
   "description": "Project-agnostic shared context layer for AI agents working across multiple repos",
-  "long_description": "Context Bridge MCP gives AI agents a stateless I/O tool to read and write `.context/` folders across repos. Each repo declares its own domains via a manifest. The bridge resolves contracts across the ecosystem, tracks consumed contract versions automatically, and detects drift on the next session start. Companion skills (context-reader, context-feeder, context-bridge) install into any repo with `bridge_sync_skills`.",
+  "long_description": "Context Bridge MCP gives AI agents a stateless I/O tool to read and write `.context/` folders across repos. Each repo declares its own domains via a manifest. The bridge resolves contracts across the ecosystem, tracks consumed contract versions automatically, and detects drift on the next session start. Repos exchange messages, requests and receipts over a shared bus (bridge_inbox, bridge_send, bridge_ack). Companion skills (context-reader, context-feeder, context-bridge) install into any repo with `bridge_sync_skills`.",
   "author": {
     "name": "Bantarus"
   },
@@ -21,24 +21,35 @@
       "command": "node",
       "args": ["${__dirname}/dist/index.js"],
       "env": {
-        "ECOSYSTEM_ROOT": "${user_config.ecosystem_root}"
+        "ECOSYSTEM_ROOT": "${user_config.ecosystem_root}",
+        "CONTEXT_ROOT": "${user_config.context_root}"
       }
     }
   },
   "tools": [
-    { "name": "bridge_manifest", "description": "Return the full manifest — registry of all domains, components, and contracts in this repo." },
+    { "name": "bridge_manifest", "description": "Return the full manifest — registry of all domains, components, contracts, and ownership rules." },
+    { "name": "bridge_manifest_update", "description": "Deep-merge a patch into the repo's manifest.json. Arrays are replaced wholesale." },
     { "name": "bridge_get", "description": "Fetch a context file from the current repo's .context/ folder." },
     { "name": "bridge_update", "description": "Write or overwrite a context file. Appends to the ecosystem changelog." },
     { "name": "bridge_list", "description": "List all available context files. Optionally filter by domain." },
-    { "name": "bridge_get_from", "description": "Fetch a context file from another repo by ecosystem name or relative path." },
-    { "name": "bridge_get_contract", "description": "Fetch an API contract. Searches local then ecosystem repos. Pins consumed version for drift detection." },
+    { "name": "bridge_get_from", "description": "Fetch a context file from another registered repo." },
+    { "name": "bridge_get_contract", "description": "Fetch an API contract. Searches local then ecosystem repos. Pins the consumed version for drift detection." },
     { "name": "bridge_update_contract", "description": "Write or overwrite an API contract file. Appends to the ecosystem changelog." },
+    { "name": "bridge_publish_contract", "description": "Log a contract edited in place, without resending its content." },
     { "name": "bridge_list_contracts", "description": "List all existing contract files in this repo." },
-    { "name": "bridge_register", "description": "Register this repo in the shared ecosystem so other repos can discover it." },
-    { "name": "bridge_discover", "description": "List or inspect repos registered in the ecosystem." },
-    { "name": "bridge_changes", "description": "Show context/contract changes from other repos and detect contract version drift since last session." },
-    { "name": "bridge_manifest_update", "description": "Deep-merge a patch into the repo's manifest.json. Arrays are replaced wholesale." },
-    { "name": "bridge_sync_skills", "description": "Install or update the companion Claude Code skills (context-reader, context-feeder, context-bridge) into the current repo's .claude/skills/." }
+    { "name": "bridge_register", "description": "Register a repo in the shared ecosystem so other repos can discover it." },
+    { "name": "bridge_discover", "description": "List or inspect repos registered in the ecosystem, with the skills they publish." },
+    { "name": "bridge_changes", "description": "Show open messages, changes from other repos, and contract and skill version drift." },
+    { "name": "bridge_sync_skills", "description": "Install or update the companion skills, and refresh skills installed from other repos." },
+    { "name": "bridge_install_skill", "description": "Install a skill another ecosystem repo publishes into this repo's .claude/skills/." },
+    { "name": "bridge_uninstall_skill", "description": "Remove a skill installed with bridge_install_skill." },
+    { "name": "bridge_publish_skill", "description": "Publish (or re-publish after a change) a skill this repo offers to other repos." },
+    { "name": "bridge_inbox", "description": "Check this repo's messages: open items, requests it waits on, new posts on subscribed topics." },
+    { "name": "bridge_send", "description": "Send a message to other repos, post on a topic, or answer a message." },
+    { "name": "bridge_ack", "description": "Acknowledge a message: accepted, done or declined, with an optional note." },
+    { "name": "bridge_subscribe", "description": "List, add or remove this repo's topic subscriptions." },
+    { "name": "bridge_query", "description": "Look rows up in a markdown table of a context file or contract." },
+    { "name": "bridge_send_message", "description": "Deprecated: use bridge_send." }
   ],
   "user_config": {
     "ecosystem_root": {
@@ -46,6 +57,12 @@
       "title": "Ecosystem Root",
       "description": "Where ecosystem.json and changelog.jsonl live. Multiple repos using the bridge share this location to discover each other and detect cross-repo contract drift.",
       "default": "${HOME}/.context-bridge",
+      "required": false
+    },
+    "context_root": {
+      "type": "directory",
+      "title": "Context Root",
+      "description": "Optional. The .context/ folder the bridge acts for, which sets its identity on the message bus. Leave empty to use the .context/ folder of the directory the host starts it in.",
       "required": false
     }
   },

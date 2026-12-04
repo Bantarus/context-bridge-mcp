@@ -53,7 +53,10 @@ function feedLine(f: FeedItem): string {
   return `  [${f.id}] ${f.topic} from ${f.from}: "${f.subject}" (${day(f.ts)})`;
 }
 
-export function renderInbox(v: InboxView): string {
+export function renderInbox(
+  v: InboxView,
+  readHint = "Read one with bridge_inbox({ id }) or `beam read <id>`."
+): string {
   const counts = [
     `${v.open.length} open`,
     `${v.waiting.length} waiting on others`,
@@ -72,7 +75,7 @@ export function renderInbox(v: InboxView): string {
     section("Closed", v.closed.map((i) => inboxLine(i, v.threadSizes, v.now)));
   }
   if (out.length === 1) out.push("Nothing here.");
-  else out.push("Read one with bridge_inbox({ id }) or `beam read <id>`.");
+  else out.push(readHint);
   return out.join("\n\n");
 }
 

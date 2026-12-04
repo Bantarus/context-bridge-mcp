@@ -1,5 +1,6 @@
 import { readFile, appendFile, mkdir } from "fs/promises";
 import { cfg } from "./config.js";
+import { currentAgent, processSuffix } from "./session.js";
 import type { ChangelogEntry } from "./types.js";
 
 // ─── Changelog (changelog.jsonl) ─────────────────────────────────────────────
@@ -10,9 +11,16 @@ import type { ChangelogEntry } from "./types.js";
 
 export type ChangelogLine = ChangelogEntry & { line: number };
 
+/** Append one entry, signed with this process's session (and agent, when known). */
 export async function appendChangelog(entry: ChangelogEntry): Promise<void> {
+  const agent = currentAgent();
+  const signed: ChangelogEntry = {
+    ...entry,
+    session: entry.session ?? `${entry.repo}#${processSuffix()}`,
+    ...(agent && !entry.agent ? { agent } : {}),
+  };
   await mkdir(cfg().ecosystemRoot, { recursive: true });
-  await appendFile(cfg().changelogPath, JSON.stringify(entry) + "\n", "utf-8");
+  await appendFile(cfg().changelogPath, JSON.stringify(signed) + "\n", "utf-8");
 }
 
 /**
@@ -22,13 +30,13 @@ export async function appendChangelog(entry: ChangelogEntry): Promise<void> {
  * so "timestamp > lastCheckedAt" can skip entries. `lineCount` counts only
  * complete lines — a trailing partial line may still be mid-append.
  */
-export async function readChangelog(): Promise<{
+export async function readChangelog(file: string = cfg().changelogPath): Promise<{
   entries: ChangelogLine[];
   lineCount: number;
 }> {
   let raw: string;
   try {
-    raw = await readFile(cfg().changelogPath, "utf-8");
+    raw = await readFile(file, "utf-8");
   } catch {
     return { entries: [], lineCount: 0 };
   }

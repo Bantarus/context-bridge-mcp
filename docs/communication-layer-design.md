@@ -115,6 +115,7 @@ One JSON line per message, event or receipt:
 | `ts` | Sender's wall clock. Display only. Never used for ordering or cursors. |
 | `body` | Size and hash of the body file. Events have a `summary` string instead and no body. |
 | `sig` | Reserved. `null` until phase 2. |
+| `from.agent` | Added 2026-12-04, optional. The Claude Code session id (`CLAUDE_CODE_SESSION_ID`) of the sending process, when it has one: the key that joins bus activity to that agent's own logs. Inbox and sent items copy it (`agent`, and `byAgent` beside `by`); changelog lines carry `session` and `agent` too. Additive: readers that don't know it ignore it. |
 
 ### 2.3 Direct messages, mailboxes, threads
 
@@ -664,6 +665,10 @@ Sections 4.1 and 4.2 are read with decision 3 applied: the "dual-write" rows and
 - **Ids** are `m-` plus 10 random base-36 characters (no time prefix); any unambiguous prefix works in the tools and the CLI.
 - **Identity** from the registered path applies to the bus. Existing tools still sign changelog entries with `currentRepoName()`.
 - **Not built yet:** presence, the `consumers:<contract>` address, compaction and retention, signing, daemon, peer replication.
+- **Observer (2026-12-04).** The human's ecosystem-wide view, requested by operator-gateway: `beam status | graph | log | peek` and the library entry `context-bridge-mcp/observe` (`src/observe.ts`).
+  - It acts as no repo, writes nothing and takes no lock. It routes each repo's unread log tail on a copy of its state, with the same pure routing the scan uses (`src/bus/route.ts`), so its counts match the repo's next inbox check.
+  - It is not an MCP tool, consistent with dropping "watches messages": agents don't see other repos' mail.
+  - The companion skills tell agents not to use `beam peek` on other repos. That is guidance, not enforcement: an agent with a shell can run it, just as it can run `beam --repo`.
 
 ### 8.5 Open questions (later phases)
 

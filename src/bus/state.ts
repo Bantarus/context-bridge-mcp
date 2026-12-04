@@ -19,6 +19,8 @@ interface ItemBase {
   ts: string;
   /** Sending session and how it sent (tool, cli); absent for legacy mail. */
   session?: string;
+  /** Claude Code session id of the sending agent, when known. */
+  agent?: string;
   via?: Via;
 }
 
@@ -33,6 +35,8 @@ export interface InboxItem extends ItemBase {
   state: ItemState;
   /** Session that last changed the state. */
   by?: string;
+  /** Claude Code session id behind `by`, when known. */
+  byAgent?: string;
   note?: string;
   /** Old-style message: body is `<from>/.context/<domain>/<component>.md`. */
   legacy?: { domain: string; component: string };
@@ -46,7 +50,7 @@ export interface SentItem extends ItemBase {
   thread: string;
   replyTo?: string;
   /** Per recipient, from their receipts and replies. */
-  status: Record<string, { state: ReceiptState; by?: string; note?: string; ts: string }>;
+  status: Record<string, { state: ReceiptState; by?: string; agent?: string; note?: string; ts: string }>;
 }
 
 export interface FeedItem extends ItemBase {

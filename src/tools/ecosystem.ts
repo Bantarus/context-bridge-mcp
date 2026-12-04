@@ -1,10 +1,9 @@
-import { join, resolve } from "path";
+import { join } from "path";
 import { z } from "zod";
-import { cfg, ownRepoRoot } from "../config.js";
 import { invalidParams } from "../errors.js";
 import { safeRead } from "../fsutil.js";
-import { toCanonicalPath, toLocalPath, resolveStoredDir } from "../paths.js";
-import { readEcosystem, updateEcosystem, repoRoot } from "../ecosystem.js";
+import { readEcosystem, repoRoot } from "../ecosystem.js";
+import { formatExposes, registerRepo } from "../register.js";
 import { listPublishedSkills } from "../skills.js";
 import { registrationNotice } from "../identity.js";
 import type { ToolDef } from "../types.js";
@@ -12,7 +11,7 @@ import type { ToolDef } from "../types.js";
 const RegisterSchema = z.object({
   name: z.string().min(1),
   path: z.string().min(1),
-  exposes: z.array(z.string()).min(1),
+  exposes: z.array(z.string().min(1)),
   stack: z.string().optional(),
   contractsPath: z.string().min(1).optional(),
 });
@@ -44,7 +43,8 @@ export const bridgeRegister: ToolDef = {
         type: "array",
         items: { type: "string" },
         description:
-          "Domain names this repo exposes publicly (e.g. ['services', 'contracts'])",
+          "Domain names this repo advertises (e.g. ['services', 'contracts']). Include 'contracts' to serve " +
+          "contracts and 'skills' to publish skills. [] registers a mailbox-only identity that advertises nothing.",
       },
       stack: {
         type: "string",
@@ -60,58 +60,12 @@ export const bridgeRegister: ToolDef = {
     required: ["name", "path", "exposes"],
   },
   async handler(args, _ctx) {
-    const { name: repoName, path: repoPath, exposes, stack, contractsPath } =
-      RegisterSchema.parse(args);
-    const canonicalPath = toCanonicalPath(repoPath);
-    if (!canonicalPath) {
-      throw invalidParams(`path must be absolute (got: "${repoPath}"). Use an absolute path to the repo root.`
-      );
-    }
-
-    // Contracts outside <repo>/.context/contracts must be recorded so other
-    // repos can find them. Registering the current repo with a custom
-    // cfg().contractsRoot fills this in automatically.
-    let canonicalContracts: string | undefined;
-    if (contractsPath) {
-      canonicalContracts = toCanonicalPath(contractsPath) ?? undefined;
-      if (!canonicalContracts) {
-        throw invalidParams(`contractsPath must be absolute (got: "${contractsPath}").`
-        );
-      }
-    } else {
-      const local = toLocalPath(canonicalPath);
-      const isCurrentRepo =
-        "path" in local && resolve(local.path) === ownRepoRoot();
-      if (isCurrentRepo && cfg().contractsRoot !== join(cfg().contextRoot, "contracts")) {
-        canonicalContracts = toCanonicalPath(cfg().contractsRoot) ?? undefined;
-      }
-    }
-
-    await updateEcosystem((ecosystem) => {
-      const previous = ecosystem.repos[repoName];
-      ecosystem.repos[repoName] = {
-        // Re-registering must not reset this repo's pins and changelog cursor
-        ...previous,
-        path: canonicalPath,
-        contractsPath: canonicalContracts,
-        exposes,
-        stack,
-        registeredAt: new Date().toISOString().slice(0, 10),
-      };
-      if (!canonicalContracts) delete ecosystem.repos[repoName].contractsPath;
-    });
-
-    const reach = resolveStoredDir(canonicalPath, `repo "${repoName}"`);
-    const warning =
-      "error" in reach ? `\n  ⚠ ${reach.error}` : "";
-    return {
-      content: [
-        {
-          type: "text",
-          text: `✓ Registered "${repoName}"\n  exposes: ${exposes.join(", ")}${stack ? `\n  stack: ${stack}` : ""}${warning}`,
-        },
-      ],
-    };
+    const { name, path, exposes, stack, contractsPath } = RegisterSchema.parse(args);
+    const r = await registerRepo({ name, path, exposes, stack, contractsPath });
+    const lines = [`✓ Registered "${r.name}"`, `  exposes: ${formatExposes(r.exposes)}`];
+    if (r.stack) lines.push(`  stack: ${r.stack}`);
+    if (r.unreachable) lines.push(`  ⚠ ${r.unreachable}`);
+    return { content: [{ type: "text", text: lines.join("\n") }] };
   },
 };
 
@@ -209,7 +163,7 @@ export const bridgeDiscover: ToolDef = {
           })
           .join("");
       }
-      return `  - ${n} (${e.stack ?? "unknown stack"})\n    exposes: ${e.exposes.join(", ")}${skills}${flag}`;
+      return `  - ${n} (${e.stack ?? "unknown stack"})\n    exposes: ${formatExposes(e.exposes)}${skills}${flag}`;
     }));
     return {
       content: [

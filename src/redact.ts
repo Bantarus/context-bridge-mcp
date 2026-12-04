@@ -1,5 +1,5 @@
 import { cfg, ownRepoRoot } from "./config.js";
-import { currentPathEnv, toLocalPath, type PathEnv } from "./paths.js";
+import { currentPathEnv, parseAnyPath, toCanonicalPath, toLocalPath, type PathEnv } from "./paths.js";
 import { resolve } from "path";
 import type { Ecosystem } from "./types.js";
 
@@ -28,10 +28,16 @@ function pathSpellings(p: string): string[] {
   return [...out];
 }
 
+/**
+ * `ownRoot` is the repo whose path stays visible (the caller's own); null
+ * exempts nothing, as for the observer. `ecosystemRoot` defaults to the
+ * configured one.
+ */
 export function buildPathRedactor(
   ecosystem: Ecosystem,
   env: PathEnv = currentPathEnv(),
-  ownRoot: string = ownRepoRoot()
+  ownRoot: string | null = ownRepoRoot(),
+  ecosystemRoot: string = cfg().ecosystemRoot
 ): (text: string) => string {
   const rules: Array<{ spelling: string; label: string }> = [];
   const add = (p: string | undefined, label: string) => {
@@ -42,17 +48,28 @@ export function buildPathRedactor(
   for (const [name, entry] of Object.entries(ecosystem.repos)) {
     const local = toLocalPath(entry.path, env);
     // The current repo's own path is no secret to an agent working in it
-    if ("path" in local && resolve(local.path) === ownRoot) continue;
+    if (ownRoot !== null && "path" in local && resolve(local.path) === ownRoot) continue;
     const label = `<repo:${name}>`;
     for (const stored of [entry.path, entry.contractsPath]) {
       if (!stored) continue;
       add(stored, label);
       const l = toLocalPath(stored, env);
       if ("path" in l) add(l.path, label);
+      // ...and as its own distro sees it, which its documents may quote
+      const parsed = parseAnyPath(stored);
+      const inDistro = parsed?.kind === "wsl" ? `/${parsed.segs.join("/")}` : null;
+      if (inDistro && inDistro !== ownRoot) add(inDistro, label);
     }
   }
   // ecosystem.json lists every repo's path
-  add(cfg().ecosystemRoot, "<ECOSYSTEM_ROOT>");
+  add(ecosystemRoot, "<ECOSYSTEM_ROOT>");
+  // ...also in the notations other environments use for it
+  const canonical = toCanonicalPath(ecosystemRoot, env);
+  if (canonical) {
+    add(canonical, "<ECOSYSTEM_ROOT>");
+    const l = toLocalPath(canonical, env);
+    if ("path" in l) add(l.path, "<ECOSYSTEM_ROOT>");
+  }
   if (rules.length === 0) return (t) => t;
 
   // Longest first, so a repo nested in another is labelled by itself

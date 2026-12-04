@@ -41,6 +41,11 @@ describe("buildPathRedactor", () => {
     }
   });
 
+  it("hides a WSL repo's path as its own distro sees it", () => {
+    // e.g. quoted in that repo's own manifest description
+    expect(redact("recall --from /home/me/server.")).toBe("recall --from <repo:server>.");
+  });
+
   it("hides paths inside JSON (escaped backslashes)", () => {
     const json = JSON.stringify({ at: "E:\\assets\\unity-ithappy\\bin" });
     expect(JSON.parse(redact(json))).toEqual({ at: "<repo:assets>\\bin" });

@@ -63,6 +63,53 @@ async function readCompleteLines(file: string, off: number): Promise<{ text: str
   }
 }
 
+/** One envelope with where it ends in its author's log. */
+export interface IndexedEnvelope {
+  env: Envelope;
+  author: string;
+  seg: number;
+  /** Byte offset just past this envelope's line. */
+  end: number;
+}
+
+/** Every author log read once, for slicing many cursors' tails (the observer). */
+export interface LogIndex {
+  entries: IndexedEnvelope[];
+  /** End of each author's last segment, up to its last complete line. */
+  heads: CursorMap;
+}
+
+/** Indexed envelopes past `from`, in log order. */
+export function entriesAfter(index: LogIndex, from: Cursor | null): IndexedEnvelope[] {
+  const cursor = decodeCursor(from);
+  return index.entries.filter(({ author, seg, end }) => {
+    const pos = cursor[author] ?? { seg: 0, off: 0 };
+    return seg > pos.seg || (seg === pos.seg && end > pos.off);
+  });
+}
+
+/**
+ * The cursor past `from` and `consumed` (a prefix of each author's entries
+ * after `from`); with `consumed` omitted, past everything in the index.
+ */
+export function advanceCursor(index: LogIndex, from: Cursor | null, consumed?: IndexedEnvelope[]): Cursor {
+  const next: CursorMap = { ...decodeCursor(from) };
+  if (consumed) {
+    for (const { author, seg, end } of consumed) next[author] = { seg, off: end };
+  } else {
+    for (const [author, head] of Object.entries(index.heads)) {
+      const pos = next[author];
+      if (!pos || head.seg >= pos.seg) next[author] = head;
+    }
+  }
+  return JSON.stringify(next);
+}
+
+/** What `read(cursor)` would return, computed from one index. */
+export function tailAfter(index: LogIndex, from: Cursor | null): { items: Envelope[]; next: Cursor } {
+  return { items: entriesAfter(index, from).map((x) => x.env), next: advanceCursor(index, from) };
+}
+
 export class FsTransport implements BusTransport {
   constructor(private readonly busRoot: string) {}
 
@@ -101,16 +148,7 @@ export class FsTransport implements BusTransport {
     const cursor = decodeCursor(from);
     const next: CursorMap = { ...cursor };
     const items: Envelope[] = [];
-    let authors: string[];
-    try {
-      authors = (await readdir(this.logRoot(), { withFileTypes: true }))
-        .filter((e) => e.isDirectory() && BUS_NAME_RE.test(e.name))
-        .map((e) => e.name)
-        .sort();
-    } catch {
-      return { items, next: JSON.stringify(next) };
-    }
-    for (const author of authors) {
+    for (const author of await this.authors()) {
       const dir = join(this.logRoot(), author);
       const pos = cursor[author] ?? { seg: 0, off: 0 };
       for (const seg of await listSegments(dir)) {
@@ -131,6 +169,50 @@ export class FsTransport implements BusTransport {
       }
     }
     return { items, next: JSON.stringify(next) };
+  }
+
+  /** Read every author log in full, keeping each envelope's position. Read-only. */
+  async readIndexed(): Promise<LogIndex> {
+    const entries: IndexedEnvelope[] = [];
+    const heads: CursorMap = {};
+    for (const author of await this.authors()) {
+      const dir = join(this.logRoot(), author);
+      for (const seg of await listSegments(dir)) {
+        const { text, end } = await readCompleteLines(join(dir, segName(seg)), 0);
+        heads[author] = { seg, off: end };
+        let off = 0;
+        for (const line of text.split("\n").slice(0, -1)) {
+          off += Buffer.byteLength(line, "utf-8") + 1;
+          if (!line.trim()) continue;
+          try {
+            const env = JSON.parse(line);
+            if (isEnvelope(env) && authorDir(env.from.repo) === author) entries.push({ env, author, seg, end: off });
+          } catch {
+            // skip malformed lines
+          }
+        }
+      }
+    }
+    return { entries, heads };
+  }
+
+  /** Author folders on the bus, sorted. */
+  async authors(): Promise<string[]> {
+    try {
+      return (await readdir(this.logRoot(), { withFileTypes: true }))
+        .filter((e) => e.isDirectory() && BUS_NAME_RE.test(e.name))
+        .map((e) => e.name)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  /** The newest segment file of an author's log, if any (for activity times). */
+  async headSegment(author: string): Promise<string | null> {
+    const dir = join(this.logRoot(), authorDir(author));
+    const last = (await listSegments(dir)).at(-1);
+    return last === undefined ? null : join(dir, segName(last));
   }
 
   async body(author: string, id: string): Promise<string | null> {

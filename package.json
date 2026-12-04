@@ -14,6 +14,18 @@
   },
   "type": "module",
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./observe": {
+      "types": "./dist/observe.d.ts",
+      "default": "./dist/observe.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "context-bridge-mcp": "dist/index.js",
     "beam": "dist/beam.js"

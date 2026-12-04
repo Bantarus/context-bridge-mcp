@@ -173,7 +173,8 @@ bridge_register({
 
 This lets other repos discover this one via `bridge_discover()`.
 Include `"contracts"` in `exposes` if this repo has API contracts
-that other repos should be able to find automatically. `exposes` only
+that other repos should be able to find automatically; `exposes: []` is
+fine for a repo that only exchanges messages. `exposes` only
 advertises: every file under `.context/` can be read by any registered
 repo, so keep anything private out of it. Pass `contractsPath`
 only if contracts live outside `.context/contracts`. Any absolute path

@@ -79,13 +79,19 @@ command above. `wsl.exe` translates the current Windows directory
 (`E:\proj` → `/mnt/e/proj`), so each repo still gets its own `.context/`:
 
 ```powershell
-claude mcp add --scope user --transport stdio context-bridge -- `
+claude mcp add --scope user --transport stdio context-bridge `
+  --env WSLENV=CLAUDE_CODE_SESSION_ID/u -- `
   wsl -d Ubuntu -e env ECOSYSTEM_ROOT=/mnt/c/Users/you/.context-bridge `
   /usr/local/bin/node /home/you/DEV/context-bridge-mcp/dist/index.js
 ```
 
 Environment variables go through `env` inside the command, because
 `--env` would set them on the Windows side, where WSL never sees them.
+`WSLENV` is the exception: it belongs on the Windows side. It tells
+`wsl.exe` to pass Claude Code's session id through, so messages and
+changelog entries from Windows sessions carry the sending agent (`agent`).
+Without it they still work, just without that field. Bridges started from
+WSL sessions get the id directly.
 
 ### C. Embed in a host application (Electron operator gateway, IDE plugin, etc.)
 
@@ -137,6 +143,7 @@ Keep anything a repo must not share out of `.context/`.
 | `ECOSYSTEM_ROOT` | `~/.context-bridge` | Path to the shared ecosystem registry |
 | `WSL_DRIVES_ROOT` | `/mnt` | (WSL only) where Windows drives are mounted — match `automount.root` in `/etc/wsl.conf` |
 | `WSL_DISTROS_ROOT` | `/mnt/wsl` | (WSL only) where other WSL distros' filesystems are bind-mounted |
+| `CLAUDE_CODE_SESSION_ID` | set by Claude Code | Read, never set: recorded as `agent` on messages, receipts and changelog entries, so activity can be joined to that session's logs. From Windows through `wsl.exe`, forward it with `WSLENV` (see Install) |
 
 ---
 
@@ -149,7 +156,7 @@ Keep anything a repo must not share out of `.context/`.
 | `bridge_update` | Write a context file after implementing |
 | `bridge_list` | Discover existing files, optionally filtered by domain |
 | `bridge_get_from` | Fetch a context file from another repo by path |
-| `bridge_register` | Register a repo in the shared ecosystem |
+| `bridge_register` | Register a repo in the shared ecosystem (`exposes: []` for a mailbox-only repo) |
 | `bridge_discover` | List or inspect repos in the ecosystem, with the skills they publish |
 | `bridge_get_contract` | Fetch a contract — searches local then ecosystem |
 | `bridge_update_contract` | Write a contract file (logged with its version change) |
@@ -532,6 +539,7 @@ beam ack <id> accepted|declined|done [--note "..."]
 beam subscribe [list] | add <topic> | remove <topic>
 beam query <repo> <domain>/<component> [--table <heading>] [--where col=value]... [--fields a,b]
 beam query --contract <name> [...]
+beam register [<dir>] [--name <name>] [--exposes a,b | none] [--stack "..."] [--force]
 beam help [command]
 ```
 
@@ -539,6 +547,67 @@ beam help [command]
 not found (reason on stderr), `2` usage error. `context-bridge-mcp <command>`
 does the same; with no arguments it still starts the MCP server. After
 `npm install -g` (or `npm link` in a checkout), `beam` is on the PATH.
+
+`beam register` is registration for a human at a terminal (agents use
+`bridge_register`). It reads `<dir>/.context/manifest.json`:
+- the name comes from `project`;
+- `exposes` is the manifest's domain keys, plus `contracts` and `skills` when
+  those folders hold anything;
+- the stack comes from `stack`.
+
+Flags override each of these, and `--exposes none` registers a mailbox-only
+identity. Without `--force` it refuses two things: moving a name to another
+folder, and giving a folder a second name. Re-registering keeps the repo's
+pins, cursor and `registeredAt`.
+
+### Observing the whole ecosystem: `beam status | graph | log | peek`
+
+These four commands are for the person supervising the repos, for example
+from a dashboard. They see every repo at once and change nothing:
+- no inbox is scanned, no feed is marked seen and no receipt is sent;
+- no cursor moves and no pin is recorded;
+- no lock is taken.
+
+They need no registered repo and read `ECOSYSTEM_ROOT` (or `--ecosystem-root`).
+
+```
+beam status [--json] [--no-repos]
+beam graph  [--json] [--no-repos]
+beam log    [--json] [--after <cursor>] [--repo <name>] [--limit N] [--tail N]
+beam peek <repo> [--json] [--show open|all|sent] [--limit N] [--id <id> | --thread <id>]
+```
+
+- **`status`**: one entry per registered repo.
+  - Mail counts: open (new, seen, accepted), waiting on others, expired, and the
+    unseen feed.
+  - `pendingDelivery`: messages sent to the repo that it hasn't picked up yet.
+    The counts already include them, so they match what its next `bridge_inbox`
+    shows.
+  - Subscribed changes it hasn't seen.
+  - Contract pins and installed skills, each with drift.
+  - Its environment and reachability, its subscriptions and topics.
+  - Warnings: an unreachable folder, a malformed `watches`, a pin that stored a
+    sentence as its version, a provider that dropped a skill, two names on one
+    folder.
+- **`graph`**: repos as nodes. Typed edges for contract pins, contracts named
+  in a manifest's `consumes`, installed skills, watches and subscriptions, and
+  messages (with counts and threads).
+- **`log`**: the changelog and the bus in one timeline: subjects, intents,
+  receipts and the sending `agent`, never message bodies. Pass the printed
+  `next` as `--after` to get only what came since. `--limit` pages forward
+  without gaps.
+- **`peek`**: any repo's mailbox as its next inbox check will show it, plus the
+  mail it hasn't picked up yet. `--id` or `--thread` reads a message without
+  marking it read; the sender gets no receipt.
+
+`--no-repos` reads only `ECOSYSTEM_ROOT`: no manifests, contracts or skills,
+so a stopped WSL distro is never woken. Fields that need a repo's folder come
+back as `null` or `"unchecked"`.
+
+Output never shows a repo's location: registered paths become `<repo:name>`,
+in message bodies too. On purpose, these commands are not MCP tools. Agents
+don't get a view of other repos' mail; they read their own with
+`bridge_inbox`.
 
 ### Sharing skills between repos
 
@@ -786,6 +855,36 @@ npm install context-bridge-mcp
 ```
 
 Or bundle the compiled `dist/` folder directly with your app's resources.
+
+### Reading the whole ecosystem in-process: `context-bridge-mcp/observe`
+
+A dashboard that only watches doesn't need a bridge process. The observer behind
+`beam status | graph | log | peek` is also a library:
+
+```ts
+import { snapshot, graph, timeline, peek } from "context-bridge-mcp/observe";
+
+const root = "C:\\Users\\you\\.context-bridge";      // ECOSYSTEM_ROOT, passed explicitly
+const status = await snapshot(root);                  // same JSON as `beam status --json`
+const relations = await graph(root, { readRepos: false });
+let page = await timeline(root);                      // { items, next }
+page = await timeline(root, { after: page.next });    // only what came since
+const mail = await peek(root, "voicy", { id: "m-xe7eapasnb" });  // no receipt sent
+```
+
+What the library guarantees:
+- Importing it has no side effects: it reads no environment variable, prints
+  nothing and starts nothing.
+- Every function takes the ecosystem root. Options: `readRepos` (default
+  `true`), `pathEnv` (default: detected from this process), `now`.
+- Nothing is written and no lock is taken. Results and error messages are
+  path-redacted.
+
+It also exports `readEcosystem(root)`, `readChangelog(root)`, `toLocalPath`,
+`toCanonicalPath`, `currentPathEnv` and `buildPathRedactor`, with TypeScript
+declarations. It runs in an Electron main process. A packaged build whose
+RunAsNode fuse is off can't start the `beam` CLI with Electron's Node, but it
+can import this.
 
 ### Spawn pattern (with `@modelcontextprotocol/sdk`)
 

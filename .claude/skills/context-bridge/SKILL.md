@@ -66,7 +66,8 @@ and `bridge_query({ contract })`, and `"skills"` lets other repos install
 its skills. It is **not** access control: `bridge_get_from` and
 `bridge_query` read any file under any registered repo's `.context/`,
 whether its domain is in `exposes` or not. Anything a repo must not share
-stays out of `.context/`.
+stays out of `.context/`. A repo with nothing to advertise (a mailbox only,
+such as the user's own operator identity) registers with `exposes: []`.
 
 Other repos are reached by name only. The bridge shows their locations as
 `<repo:name>`. Never look for another repo's files with your own file tools
@@ -127,6 +128,11 @@ The same operations exist as the `beam` CLI for the user's own shell.
 | `bridge_subscribe({ action, topic })` | `beam subscribe add <topic>` | List, add or remove topic subscriptions; `list` also shows topics other repos offer |
 
 (`beam` also runs `query`; see Rule 6b.)
+
+`beam status`, `beam graph`, `beam log` and `beam peek` are the user's
+read-only view of the whole ecosystem, every repo's mail included. They are
+for the user, not for you: read this repo's messages with `bridge_inbox`, and
+don't use `beam peek` to read another repo's mailbox.
 
 What the fields mean:
 
@@ -411,7 +417,8 @@ bridge_register({
 ```
 
 Include `"contracts"` in `exposes` so `bridge_get_contract` can auto-resolve
-contracts from this repo. `exposes` advertises domains; it doesn't hide the
+contracts from this repo. `exposes: []` is valid for a repo that only
+exchanges messages. `exposes` advertises domains; it doesn't hide the
 others. Every file under `.context/` can be read by any registered repo
 (Rule 3).
 

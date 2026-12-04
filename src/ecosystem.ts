@@ -4,15 +4,15 @@ import { cfg } from "./config.js";
 import { internalError } from "./errors.js";
 import { safeRead, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import { assertSafePath, resolveStoredDir, toLocalPath, type LocalPathResult } from "./paths.js";
+import { assertSafePath, resolveStoredDir, toLocalPath, type LocalPathResult, type PathEnv } from "./paths.js";
 import type { Ecosystem, EcosystemEntry } from "./types.js";
 
 // ─── Ecosystem registry ──────────────────────────────────────────────────────
 
-export async function readEcosystem(): Promise<Ecosystem> {
+export async function readEcosystem(file: string = cfg().ecosystemPath): Promise<Ecosystem> {
   let raw: string;
   try {
-    raw = await readFile(cfg().ecosystemPath, "utf-8");
+    raw = await readFile(file, "utf-8");
   } catch {
     return { version: "1.0", repos: {} };
   }
@@ -49,24 +49,24 @@ export async function updateEcosystem(
 }
 
 /** The registered name whose stored path is `dir` in this environment, if any. */
-export function findRepoByPath(eco: Ecosystem, dir: string): string | null {
+export function findRepoByPath(eco: Ecosystem, dir: string, env?: PathEnv): string | null {
   const target = resolve(dir);
   const hit = Object.entries(eco.repos).find(([, e]) => {
-    const local = toLocalPath(e.path);
+    const local = toLocalPath(e.path, env);
     return "path" in local && resolve(local.path) === target;
   });
   return hit ? hit[0] : null;
 }
 
-export function repoRoot(name: string, entry: EcosystemEntry): LocalPathResult {
-  return resolveStoredDir(entry.path, `repo "${name}"`);
+export function repoRoot(name: string, entry: EcosystemEntry, env?: PathEnv): LocalPathResult {
+  return resolveStoredDir(entry.path, `repo "${name}"`, env);
 }
 
-export function repoContractsDir(name: string, entry: EcosystemEntry): LocalPathResult {
+export function repoContractsDir(name: string, entry: EcosystemEntry, env?: PathEnv): LocalPathResult {
   if (entry.contractsPath) {
-    return resolveStoredDir(entry.contractsPath, `contracts of "${name}"`);
+    return resolveStoredDir(entry.contractsPath, `contracts of "${name}"`, env);
   }
-  const root = repoRoot(name, entry);
+  const root = repoRoot(name, entry, env);
   return "error" in root ? root : { path: join(root.path, ".context", "contracts") };
 }
 
@@ -74,9 +74,10 @@ export function repoContractsDir(name: string, entry: EcosystemEntry): LocalPath
 export async function readRepoContract(
   name: string,
   entry: EcosystemEntry,
-  domain: string
+  domain: string,
+  env?: PathEnv
 ): Promise<{ content: string | null } | { error: string }> {
-  const dir = repoContractsDir(name, entry);
+  const dir = repoContractsDir(name, entry, env);
   if ("error" in dir) return dir;
   const file = join(dir.path, `${domain}.md`);
   assertSafePath(file, [dir.path]);

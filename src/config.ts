@@ -20,16 +20,24 @@ export interface Config {
   busRoot: string;
 }
 
+/**
+ * A variable's value, or undefined when empty or when a host passed an
+ * optional setting through unfilled (an MCPB `${user_config.x}` placeholder).
+ */
+function envValue(v: string | undefined): string | undefined {
+  return v && !/^\$\{user_config\.[^}]*\}$/.test(v.trim()) ? v : undefined;
+}
+
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd()
 ): Config {
-  const contextRoot = resolve(env.CONTEXT_ROOT || join(cwd, ".context"));
-  const ecosystemRoot = resolve(env.ECOSYSTEM_ROOT || join(homedir(), ".context-bridge"));
+  const contextRoot = resolve(envValue(env.CONTEXT_ROOT) ?? join(cwd, ".context"));
+  const ecosystemRoot = resolve(envValue(env.ECOSYSTEM_ROOT) ?? join(homedir(), ".context-bridge"));
   return {
     cwd,
     contextRoot,
-    contractsRoot: resolve(env.CONTRACTS_ROOT || join(contextRoot, "contracts")),
+    contractsRoot: resolve(envValue(env.CONTRACTS_ROOT) ?? join(contextRoot, "contracts")),
     manifestPath: join(contextRoot, "manifest.json"),
     ecosystemRoot,
     ecosystemPath: join(ecosystemRoot, "ecosystem.json"),
@@ -39,10 +47,12 @@ export function loadConfig(
   };
 }
 
-let current: Config = loadConfig();
+// Loaded on first use, not at import: importing the library (e.g. the
+// observer) must not read the environment or the working directory.
+let current: Config | null = null;
 
 export function cfg(): Config {
-  return current;
+  return (current ??= loadConfig());
 }
 
 export function setConfig(next: Config): void {
@@ -51,7 +61,7 @@ export function setConfig(next: Config): void {
 
 /** The repo root that owns CONTEXT_ROOT. */
 export function ownRepoRoot(): string {
-  return resolve(current.contextRoot, "..");
+  return resolve(cfg().contextRoot, "..");
 }
 
 // Skills shipped with this MCP server (relative to compiled dist/config.js)

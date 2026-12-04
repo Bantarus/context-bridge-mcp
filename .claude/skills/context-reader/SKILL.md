@@ -50,7 +50,8 @@ From the manifest, extract:
 
 From the ecosystem, extract:
 - What other repos exist on this machine
-- What domains each repo advertises (`exposes`). This isn't access control:
+- What domains each repo advertises (`exposes`; empty for a mailbox-only
+  repo). This isn't access control:
   any file under a registered repo's `.context/` can be read with
   `bridge_get_from`
 - Which skills each repo publishes (`skill: <name> <version>` lines). If the

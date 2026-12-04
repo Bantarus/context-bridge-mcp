@@ -215,8 +215,11 @@ export function foreignDistroHint(stored: string, env: PathEnv): string {
  * explains why the directory is unreachable instead of letting reads fail
  * silently.
  */
-export function resolveStoredDir(stored: string, label: string): LocalPathResult {
-  const env = currentPathEnv();
+export function resolveStoredDir(
+  stored: string,
+  label: string,
+  env: PathEnv = currentPathEnv()
+): LocalPathResult {
   const local = toLocalPath(stored, env);
   if ("error" in local) return { error: `${label}: ${local.error}` };
   if (!existsSync(local.path)) {

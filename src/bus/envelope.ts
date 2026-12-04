@@ -22,7 +22,12 @@ export interface Sender {
   repo: string;
   session: string;
   via: Via;
+  /** Claude Code session id of the sending agent, when there is one. */
+  agent?: string;
 }
+
+/** Subjects are one line of at most this many characters. */
+export const SUBJECT_CHARS = 120;
 
 interface EnvelopeBase {
   v: 1;
@@ -69,10 +74,6 @@ export function newId(prefix: "m" | "r"): string {
   let out = "";
   for (const b of bytes) out += ID_ALPHABET[b % 36];
   return `${prefix}-${out}`;
-}
-
-export function newSessionSuffix(): string {
-  return randomBytes(2).toString("hex");
 }
 
 /** Repo names become directory names on the bus. */

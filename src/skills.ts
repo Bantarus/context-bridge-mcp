@@ -6,7 +6,7 @@ import { repoRoot } from "./ecosystem.js";
 import { invalidParams } from "./errors.js";
 import { safeRead, walkFiles, writeFileAtomic } from "./fsutil.js";
 import { currentRepoName } from "./manifest.js";
-import { assertSafePath, type LocalPathResult } from "./paths.js";
+import { assertSafePath, type LocalPathResult, type PathEnv } from "./paths.js";
 import type { Ecosystem } from "./types.js";
 
 // ─── Published skills ─────────────────────────────────────────────────────────
@@ -143,7 +143,8 @@ export async function listPublishedSkills(contextRoot: string): Promise<Publishe
 /** The `.context/` folder of a registered repo that exposes "skills". */
 export function providerContextRoot(
   ecosystem: Ecosystem,
-  repo: string
+  repo: string,
+  env?: PathEnv
 ): LocalPathResult {
   const entry = ecosystem.repos[repo];
   if (!entry) {
@@ -161,7 +162,7 @@ export function providerContextRoot(
       error: `repo "${repo}" does not expose "skills" — its owner must add "skills" to exposes via bridge_register`,
     };
   }
-  const root = repoRoot(repo, entry);
+  const root = repoRoot(repo, entry, env);
   return "error" in root ? root : { path: join(root.path, ".context") };
 }
 

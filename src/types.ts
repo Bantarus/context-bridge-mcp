@@ -31,6 +31,8 @@ export interface ChangelogEntry {
   summary: string;
   version?: string;   // contract/skill version this entry published
   to?: string;        // message addressee (repo name)
+  session?: string;   // writing bridge process, "<repo>#<4 hex>"
+  agent?: string;     // Claude Code session id behind it, when known
 }
 
 export type Manifest = Record<string, unknown>;
